@@ -1,0 +1,11 @@
+[server]
+default_project = "nav"
+max_sessions = 2
+idle_seconds = 1800
+watch = "off"
+
+[projects.nav]
+roots = ["projects/nav"]
+mode = "draft"
+targets = ["Main"]
+validate = "none"

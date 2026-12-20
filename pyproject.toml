@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sattline-mcp"
+dynamic = ["version"]
+description = "Read-only MCP server for navigating SattLine projects"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.13"
+authors = [{ name = "Soren H. Johansen" }]
+dependencies = [
+    "mcp>=1.27,<2",
+    "sattline-parser==2026.12.0",
+]
+
+[project.optional-dependencies]
+watch = ["watchdog>=6,<7"]
+dev = [
+    "pytest>=8",
+    "pyright>=1.1.400",
+    "ruff>=0.11",
+]
+
+[project.scripts]
+sattline-mcp = "sattline_mcp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/SorenHJohansen/sattline-mcp"
+Repository = "https://github.com/SorenHJohansen/sattline-mcp"
+
+[tool.setuptools.dynamic]
+version = { attr = "sattline_mcp.__version__.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+minversion = "8"
+testpaths = ["tests"]
+pythonpath = ["src", "../sattline-parser/src"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+

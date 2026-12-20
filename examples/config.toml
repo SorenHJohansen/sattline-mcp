@@ -1,0 +1,12 @@
+[server]
+default_project = "plant"
+max_sessions = 2
+idle_seconds = 1800
+watch = "auto"
+
+[projects.plant]
+roots = ["../programs", "../libs"]
+mode = "official"
+targets = ["Main", "Line"]
+strict = true
+validate = "none"
