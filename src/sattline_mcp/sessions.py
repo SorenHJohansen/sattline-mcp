@@ -7,7 +7,7 @@ import logging
 import os
 import time
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,7 +39,7 @@ class _Generation:
     manifest: Manifest
     project: SattLineProject
     loaded: dict[str, tuple[str, str]]
-    source_text: dict[str, str] = field(default_factory=dict)
+    source_text: dict[str, str] = field(default_factory=dict[str, str])
 
 
 class ProjectSession:
@@ -267,7 +267,7 @@ class SessionManager(SessionProvider):
             del self._sessions[victim]
 
     @asynccontextmanager
-    async def use(self, project: str | None) -> AsyncIterator[ProjectView]:
+    async def use(self, project: str | None) -> AsyncGenerator[ProjectView]:
         name = self._resolve_name(project)
         now = time.monotonic()
         async with self._lock:

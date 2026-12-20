@@ -7,6 +7,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from .errors import ConfigError
 from .parser_api import LoadMode, LoadValidation
@@ -56,7 +57,7 @@ def _default_cache_root() -> Path:
 def _mapping(value: object, where: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ConfigError(f"{where} must be a table")
-    return value
+    return cast("dict[str, object]", value)
 
 
 def _reject_unknown(data: dict[str, object], allowed: set[str], where: str) -> None:
@@ -88,6 +89,72 @@ def _resolve_path(value: str, base: Path, where: str) -> Path:
     if not path.is_absolute():
         path = base / path
     return path.resolve()
+
+
+def _project_config(
+    name: str,
+    raw_project: object,
+    *,
+    config_path: Path,
+    cache_base: Path,
+) -> ProjectConfig:
+    if not _PROJECT_NAME.fullmatch(name):
+        raise ConfigError(f"invalid project name {name!r}")
+    where = f"[projects.{name}]"
+    data = _mapping(raw_project, where)
+    _reject_unknown(data, _PROJECT_KEYS, where)
+
+    roots_value = data.get("roots")
+    if not isinstance(roots_value, list) or not roots_value:
+        raise ConfigError(f"{where}.roots must be a non-empty list of directories")
+    roots: list[Path] = []
+    for index, value in enumerate(cast("list[object]", roots_value), start=1):
+        root_text = _string(value, f"{where}.roots[{index}]")
+        root = _resolve_path(root_text, config_path.parent, f"{where}.roots[{index}]")
+        if not root.is_dir():
+            raise ConfigError(f"{where}.roots[{index}] is not a directory: {root}")
+        roots.append(root)
+
+    mode_value = data.get("mode")
+    if mode_value not in {"draft", "official"}:
+        raise ConfigError(f"{where}.mode must be 'draft' or 'official'")
+    mode = LoadMode.DRAFT if mode_value == "draft" else LoadMode.OFFICIAL
+
+    targets_value = data.get("targets")
+    if not isinstance(targets_value, list) or not targets_value:
+        raise ConfigError(f"{where}.targets must be a non-empty list of target names")
+    targets = tuple(
+        _string(value, f"{where}.targets[{i}]") for i, value in enumerate(cast("list[object]", targets_value), start=1)
+    )
+
+    strict = _bool(data.get("strict", True), f"{where}.strict")
+    validate_value = data.get("validate", "none")
+    if validate_value == "none":
+        validate = LoadValidation.NONE
+    elif validate_value == "invoked":
+        validate = LoadValidation.INVOKED
+    elif validate_value == "full":
+        validate = LoadValidation.FULL
+    else:
+        raise ConfigError(f"{where}.validate must be 'none', 'invoked', or 'full'")
+
+    if "cache_dir" in data:
+        project_cache = _resolve_path(
+            _string(data["cache_dir"], f"{where}.cache_dir"), config_path.parent, f"{where}.cache_dir"
+        )
+    else:
+        project_cache = cache_base / name / "parser"
+    if project_cache in roots:
+        raise ConfigError(f"{where}.cache_dir must not equal a project root: {project_cache}")
+    return ProjectConfig(
+        name=name,
+        roots=tuple(roots),
+        mode=mode,
+        targets=targets,
+        strict=strict,
+        validate=validate,
+        cache_dir=project_cache,
+    )
 
 
 def load_config(path: Path, *, default_project: str | None = None) -> ServerConfig:
@@ -127,61 +194,7 @@ def load_config(path: Path, *, default_project: str | None = None) -> ServerConf
 
     projects: dict[str, ProjectConfig] = {}
     for name, raw_project in projects_data.items():
-        if not isinstance(name, str) or not _PROJECT_NAME.fullmatch(name):
-            raise ConfigError(f"invalid project name {name!r}")
-        where = f"[projects.{name}]"
-        data = _mapping(raw_project, where)
-        _reject_unknown(data, _PROJECT_KEYS, where)
-
-        roots_value = data.get("roots")
-        if not isinstance(roots_value, list) or not roots_value:
-            raise ConfigError(f"{where}.roots must be a non-empty list of directories")
-        roots: list[Path] = []
-        for index, value in enumerate(roots_value, start=1):
-            root_text = _string(value, f"{where}.roots[{index}]")
-            root = _resolve_path(root_text, config_path.parent, f"{where}.roots[{index}]")
-            if not root.is_dir():
-                raise ConfigError(f"{where}.roots[{index}] is not a directory: {root}")
-            roots.append(root)
-
-        mode_value = data.get("mode")
-        if mode_value not in {"draft", "official"}:
-            raise ConfigError(f"{where}.mode must be 'draft' or 'official'")
-        mode = LoadMode.DRAFT if mode_value == "draft" else LoadMode.OFFICIAL
-
-        targets_value = data.get("targets")
-        if not isinstance(targets_value, list) or not targets_value:
-            raise ConfigError(f"{where}.targets must be a non-empty list of target names")
-        targets = tuple(_string(value, f"{where}.targets[{i}]") for i, value in enumerate(targets_value, start=1))
-
-        strict = _bool(data.get("strict", True), f"{where}.strict")
-        validate_value = data.get("validate", "none")
-        if validate_value == "none":
-            validate = LoadValidation.NONE
-        elif validate_value == "invoked":
-            validate = LoadValidation.INVOKED
-        elif validate_value == "full":
-            validate = LoadValidation.FULL
-        else:
-            raise ConfigError(f"{where}.validate must be 'none', 'invoked', or 'full'")
-
-        if "cache_dir" in data:
-            project_cache = _resolve_path(
-                _string(data["cache_dir"], f"{where}.cache_dir"), config_path.parent, f"{where}.cache_dir"
-            )
-        else:
-            project_cache = cache_base / name / "parser"
-        if project_cache in roots:
-            raise ConfigError(f"{where}.cache_dir must not equal a project root: {project_cache}")
-        projects[name] = ProjectConfig(
-            name=name,
-            roots=tuple(roots),
-            mode=mode,
-            targets=targets,
-            strict=strict,
-            validate=validate,
-            cache_dir=project_cache,
-        )
+        projects[name] = _project_config(name, raw_project, config_path=config_path, cache_base=cache_base)
 
     selected = default_project if default_project is not None else server.get("default_project")
     if selected is None:

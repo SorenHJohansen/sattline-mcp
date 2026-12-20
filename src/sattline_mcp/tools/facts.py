@@ -127,7 +127,7 @@ def _run(
     except FactQueryError as exc:
         raise InputError(str(exc)) from None
     rows = [_row(view, row) for row in result.rows]
-    notes = []
+    notes: list[str] = []
     if result.limit_truncated:
         notes.append("Row limit reached; raise limit (maximum 50) or narrow the filters.")
     if result.budget_exhausted:

@@ -7,6 +7,7 @@ import hashlib
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
+from typing import cast
 
 from ..contracts import ProjectView, ToolContext
 from ..errors import InputError, SourceDataError
@@ -72,8 +73,12 @@ def _kinds_value(value: object) -> str | tuple[str, ...] | None:
         if not value.strip():
             raise InputError("kinds must not be empty")
         return value
-    if isinstance(value, list) and value and all(isinstance(item, str) and item for item in value):
-        return tuple(value)
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, str) and item for item in cast("list[object]", value))
+    ):
+        return tuple(cast("list[str]", value))
     raise InputError("kinds must be a non-empty string or list of non-empty strings")
 
 
@@ -165,7 +170,7 @@ def _run(
     has_more = len(all_rows) > limit
     shown = all_rows[:limit]
     rows = [_row(path, item) for item in shown]
-    notes = []
+    notes: list[str] = []
     if has_more:
         notes.append(f"More rows exist; showing {limit}. Narrow module/kinds/lines or raise limit (maximum 50).")
     if not shown:

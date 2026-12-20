@@ -1,0 +1,36 @@
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # v0.17.8
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-added-large-files
+        args: ['--maxkb=500']
+
+  - repo: local
+    hooks:
+      - id: docs-check
+        name: documentation links, anchors, and prose
+        entry: python scripts/check_docs.py
+        language: system
+        pass_filenames: false
+        files: ^(docs/.*\.md|src/.*\.md|README\.md|CHANGELOG\.md|SECURITY\.md|AGENTS\.md|changelog\.d/.*\.md|\.github/pull_request_template\.md|scripts/check_docs\.py)$
+      - id: changelog-check
+        name: changelog fragments and [Unreleased]
+        entry: python scripts/build_changelog.py --check
+        language: system
+        pass_filenames: false
+        files: ^(CHANGELOG\.md|changelog\.d/.*\.md|scripts/build_changelog\.py)$

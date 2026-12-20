@@ -1,0 +1,18 @@
+{
+  "include": ["src", "tests", "scripts"],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.13",
+  "venvPath": ".",
+  "venv": ".venv",
+  "extraPaths": ["src", "../sattline-parser/src"],
+  "reportMissingTypeStubs": false,
+  "enableTypeIgnoreComments": false,
+  "reportUnnecessaryTypeIgnoreComment": true,
+  "executionEnvironments": [
+    {
+      "root": "tests",
+      "extraPaths": [".", "src", "../sattline-parser/src"],
+      "reportPrivateUsage": false
+    }
+  ]
+}

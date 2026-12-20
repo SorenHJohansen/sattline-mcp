@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from ..contracts import ProjectView, ToolContext
 from ..errors import InputError
@@ -228,7 +228,7 @@ def _run(
     if requested_view == "summary":
         notes.append("Summary view. Use view=full for formals, variables, mappings, children, and unresolved rows.")
     else:
-        sections = (
+        sections: tuple[tuple[str, Callable[[object], str]], ...] = (
             ("formals", lambda item: _formal_row(view, contract, item)),
             ("variables", lambda item: _variable_row(view, contract, item)),
             ("mappings", lambda item: _mapping_row(contract, item)),

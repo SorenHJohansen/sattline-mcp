@@ -1,0 +1,100 @@
+name: Docs
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "src/**/*.md"
+      - "README.md"
+      - "AGENTS.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "changelog.d/**"
+      - ".opencode/**"
+      - ".github/pull_request_template.md"
+      - ".github/mermaid/**"
+      - "scripts/check_docs.py"
+      - ".github/workflows/docs.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "docs/**"
+      - "src/**/*.md"
+      - "README.md"
+      - "AGENTS.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "changelog.d/**"
+      - ".opencode/**"
+      - ".github/pull_request_template.md"
+      - ".github/mermaid/**"
+      - "scripts/check_docs.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    name: Links, prose, and Mermaid
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      # The Mermaid CLI is pinned by .github/mermaid/package-lock.json so the
+      # rendered diagrams do not change when a new CLI is published.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: .github/mermaid/package-lock.json
+
+      - name: Install pinned Mermaid CLI
+        working-directory: .github/mermaid
+        run: npm ci --no-audit --no-fund
+
+      - name: Validate JSON configuration
+        run: python -m json.tool .github/mermaid/puppeteer.json >/dev/null
+
+      - name: Check documentation links, anchors, prose, and Mermaid extraction
+        run: python scripts/check_docs.py --mermaid-dir /tmp/sattline-mcp-mermaid
+
+      - name: Render every Mermaid diagram
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          diagrams=(/tmp/sattline-mcp-mermaid/*.mmd)
+          if (( ${#diagrams[@]} == 0 )); then
+            echo "::error::check_docs.py extracted zero Mermaid diagrams; the docs set must contain at least one."
+            exit 1
+          fi
+          mkdir -p /tmp/sattline-mcp-mermaid/svg
+          for diagram in "${diagrams[@]}"; do
+            .github/mermaid/node_modules/.bin/mmdc \
+              -p .github/mermaid/puppeteer.json \
+              -i "$diagram" \
+              -o "/tmp/sattline-mcp-mermaid/svg/$(basename "${diagram%.mmd}").svg"
+          done
+
+      - name: Upload rendered diagrams
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: mermaid-svg-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/sattline-mcp-mermaid/svg/*.svg

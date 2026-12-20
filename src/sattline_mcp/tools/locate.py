@@ -78,6 +78,37 @@ def _definition_row(view: ProjectView, definition: ResolvedDefinition) -> str:
     return "  ".join(parts)
 
 
+def _position_run(
+    view: ProjectView,
+    *,
+    file: str | None,
+    line: int | None,
+    column: int | None,
+    limit: int,
+) -> str:
+    if file is None or line is None:
+        raise InputError("match=position requires file and line")
+    if line < 1 or (column is not None and column < 1):
+        raise InputError("line and column must be positive integers")
+    file_key = view.parser_file_key(file)
+    try:
+        found = view.index.definitions_at(file_key, line, column)
+    except ValueError as exc:
+        raise InputError(str(exc)) from None
+    total = len(found)
+    shown = found[:limit]
+    rows = [_definition_row(view, item) for item in shown]
+    notes: list[str] = []
+    if total > limit:
+        notes.append(f"Showing {limit} of {total} matches; raise limit (maximum 25) or narrow the query.")
+    if not total:
+        notes.append("No declaration covers this position. Use related for references at the position.")
+    header = [
+        f"project={view.name}  locate position {clip_cell(file)}:{line}: {total} match" + ("" if total == 1 else "es")
+    ]
+    return render(header, rows, notes=notes)
+
+
 def _run(
     view: ProjectView,
     *,
@@ -90,28 +121,7 @@ def _run(
     limit: int,
 ) -> str:
     if mode == "position":
-        if file is None or line is None:
-            raise InputError("match=position requires file and line")
-        if line < 1 or (column is not None and column < 1):
-            raise InputError("line and column must be positive integers")
-        file_key = view.parser_file_key(file)
-        try:
-            found = view.index.definitions_at(file_key, line, column)
-        except ValueError as exc:
-            raise InputError(str(exc)) from None
-        total = len(found)
-        shown = found[:limit]
-        rows = [_definition_row(view, item) for item in shown]
-        notes = []
-        if total > limit:
-            notes.append(f"Showing {limit} of {total} matches; raise limit (maximum 25) or narrow the query.")
-        if not total:
-            notes.append("No declaration covers this position. Use related for references at the position.")
-        header = [
-            f"project={view.name}  locate position {clip_cell(file)}:{line}: {total} match"
-            + ("" if total == 1 else "es")
-        ]
-        return render(header, rows, notes=notes)
+        return _position_run(view, file=file, line=line, column=column, limit=limit)
 
     if query is None:
         raise InputError(f"match={mode} requires query")
@@ -132,7 +142,7 @@ def _run(
         has_more = len(matches) > limit
         shapes = matches[:limit]
         rows = [structural_row(view, match) for match in shapes]
-        notes = []
+        notes: list[str] = []
         if has_more:
             notes.append(f"Showing {limit} module definition matches; raise limit (maximum 25) or narrow the selector.")
         if not shapes:
@@ -155,7 +165,7 @@ def _run(
     total = len(found)
     shown = found[:limit]
     rows = [_definition_row(view, item) for item in shown]
-    notes = []
+    notes: list[str] = []
     if total > limit:
         notes.append(f"Showing {limit} of {total} matches; raise limit (maximum 25) or narrow the query.")
     if not total:

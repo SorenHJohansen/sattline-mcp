@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from typing import cast
 
 from ..contracts import ProjectView, ToolContext
 from ..errors import InputError
@@ -108,7 +109,7 @@ def _run_search(
     has_more = len(matches) > limit
     shown = matches[:limit]
     rows = [structural_row(view, match) for match in shown]
-    filters = []
+    filters: list[str] = []
     if unit is not None:
         filters.append(f"unit={clip_cell(unit)}")
     if module is not None:
@@ -121,7 +122,7 @@ def _run_search(
         + f" resolve={'true' if resolve else 'false'}: showing {len(shown)} match"
         + ("" if len(shown) == 1 else "es")
     ]
-    notes = []
+    notes: list[str] = []
     if has_more:
         notes.append("More matches exist; narrow the pattern or unit/module/name filter, or raise limit (maximum 50).")
     if not shown:
@@ -141,9 +142,10 @@ async def _handle(args: Mapping[str, object], context: ToolContext) -> str:
         if catalog:
             return await asyncio.to_thread(_run_catalog, view, node_filter)
         node = required_string(args, "node")
-        fields = args.get("fields")
-        if fields is not None and not isinstance(fields, dict):
+        raw_fields = args.get("fields")
+        if raw_fields is not None and not isinstance(raw_fields, dict):
             raise InputError("fields must be a JSON object")
+        fields = cast("dict[str, object] | None", raw_fields)
         unit = optional_string(args, "unit")
         module = optional_string(args, "module")
         name = optional_string(args, "name")

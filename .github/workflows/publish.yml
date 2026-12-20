@@ -1,0 +1,195 @@
+name: Publish
+
+# Publication is only as safe as the gate in front of it. ``publish`` therefore
+# depends on the full CI workflow for the same commit, called as a reusable
+# workflow, rather than on a shorter copy of it: bandit, pip-audit, pre-commit,
+# the changelog check, artifact smoke tests, and the sdist test all have to
+# pass before a tag can reach PyPI. Because the called jobs run in this run, at
+# this run's commit, a tag can never be published from a commit CI did not
+# evaluate. ``workflow_dispatch`` runs validation only and never publishes
+# because the publish job is tag-gated.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Expected package version (e.g. 2026.12.1); checked against the package metadata"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Full CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  validate:
+    name: Release Validation (version, artifacts)
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Install locked dev environment
+        run: uv sync --frozen --all-extras
+
+      # The CI jobs above ran against one commit. Check the release job checks
+      # out that same commit, so the version check and the built artifacts
+      # describe exactly what CI validated.
+      - name: Check the release commit is the CI commit
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          head_sha="$(git rev-parse HEAD)"
+          if [[ "${head_sha}" != "${EXPECTED_SHA}" ]]; then
+            echo "Checked-out commit ${head_sha} is not the triggered commit ${EXPECTED_SHA}"
+            exit 1
+          fi
+          echo "Release commit OK: ${head_sha}"
+
+      # A tag with fragments still pending publishes release notes that mix two
+      # versions: the pending entries describe code already shipped, and they
+      # land in the next section. Assemble them before tagging.
+      - name: Check no pending changelog fragments
+        shell: bash
+        run: |
+          pending="$(git ls-files 'changelog.d/*.md' | grep -v '^changelog.d/README.md$' || true)"
+          if [[ -n "${pending}" ]]; then
+            echo "Pending changelog fragments must be released before tagging:"
+            echo "${pending}"
+            exit 1
+          fi
+          echo "No pending changelog fragments."
+
+      - name: Validate changelog fragments and empty [Unreleased]
+        run: uv run --no-sync python scripts/build_changelog.py --check
+
+      # A release may not publish a package whose internal version differs from
+      # the git tag (or the explicitly supplied workflow_dispatch version).
+      - name: Check tag/version consistency
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          package_version="$(uv run --no-sync python -c 'from sattline_mcp import __version__; print(__version__)')"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            expected="${GITHUB_REF#refs/tags/v}"
+          else
+            expected="${DISPATCH_VERSION}"
+          fi
+          # workflow_dispatch requires inputs.version, and a tag push always
+          # supplies one, so an empty value is a configuration bug, not a pass.
+          if [[ -z "${expected}" ]]; then
+            echo "No expected version: pass inputs.version or push a v* tag."
+            exit 1
+          fi
+          if [[ "${expected}" != "${package_version}" ]]; then
+            echo "Version mismatch: tag/dispatch version '${expected}' != package version '${package_version}'"
+            exit 1
+          fi
+          echo "version=${package_version}" >> "${GITHUB_OUTPUT}"
+          echo "Version consistency OK: ${package_version}"
+
+      - name: Check release notes exist for the version
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import datetime as dt
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          version = os.environ["RELEASE_VERSION"]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(rf"^## \[{re.escape(version)}\] - (\d{{4}}-\d{{2}}-\d{{2}})$", re.MULTILINE)
+          dates = pattern.findall(text)
+          if len(dates) != 1:
+              print(f"CHANGELOG.md must contain exactly one dated heading for {version}; found {len(dates)}")
+              sys.exit(1)
+          date = dates[0]
+          parsed = dt.date.fromisoformat(date)
+          # Calendar versions (YYYY.M.N) name their release month. The initial
+          # 0.1.0 heading keeps its dated entry without a calendar month match.
+          if re.fullmatch(r"\d{4}\.\d{1,2}\.\d{1,2}", version):
+              year, month, _slot = (int(part) for part in version.split("."))
+              if (year, month) != (parsed.year, parsed.month):
+                  print(f"CHANGELOG.md heading {version} has date {date}; the year and month must match")
+                  sys.exit(1)
+          print(f"Release notes OK: ## [{version}] - {date}")
+          PY
+
+      - name: Note workflow_dispatch validation scope
+        if: github.event_name != 'push'
+        shell: bash
+        run: echo "workflow_dispatch is validation-only; PyPI publication is tag-gated." >> "${GITHUB_STEP_SUMMARY}"
+
+      # The artifacts are the ones the CI build job produced and installed into
+      # clean environments; this job confirms their checksums and metadata
+      # before publishing.
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .
+
+      - name: Verify artifact checksums
+        shell: bash
+        run: sha256sum -c sha256sums.txt
+
+      - name: Check distribution metadata
+        run: uv run --no-sync python -m twine check dist/*
+
+  publish:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi-release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .
+
+      - name: Verify artifact checksums
+        shell: bash
+        run: sha256sum -c sha256sums.txt
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist
+          attestations: true

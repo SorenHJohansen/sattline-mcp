@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from typing import cast
 
 from .errors import InputError
 
@@ -69,12 +70,14 @@ def compact_value(value: object, *, width: int = 100) -> str | None:
     if isinstance(value, (tuple, list)):
         if not value:
             return None
-        return clip_cell("/".join(str(part) for part in value), width=width)
+        return clip_cell("/".join(str(part) for part in cast("Sequence[object]", value)), width=width)
     if isinstance(value, dict):
         if not value:
             return None
         return clip_cell(
-            ",".join(f"{key}={compact_value(item, width=50)}" for key, item in value.items()),
+            ",".join(
+                f"{key}={compact_value(item, width=50)}" for key, item in cast("Mapping[object, object]", value).items()
+            ),
             width=width,
         )
     return clip_cell(value, width=width)

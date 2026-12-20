@@ -3,6 +3,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
+from sattline_mcp import freshness
+from sattline_mcp.errors import ProjectUnavailableError
 from sattline_mcp.freshness import manifest_for_roots
 
 
@@ -51,9 +55,52 @@ def test_manifest_follows_directory_symlink_without_looping(tmp_path: Path) -> N
 
 
 def test_missing_root_is_reported(tmp_path: Path) -> None:
-    import pytest
-
-    from sattline_mcp.errors import ProjectUnavailableError
-
     with pytest.raises(ProjectUnavailableError, match="cannot inspect project root"):
         manifest_for_roots((tmp_path / "missing",))
+
+
+def test_scandir_error_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "src"
+    root.mkdir()
+
+    def fail_scandir(path: object) -> object:
+        raise PermissionError(f"denied {path}")
+
+    monkeypatch.setattr(freshness.os, "scandir", fail_scandir)
+    with pytest.raises(ProjectUnavailableError, match="cannot list project directory"):
+        manifest_for_roots((root,))
+
+
+def test_broken_symlink_has_missing_entry_signature(tmp_path: Path) -> None:
+    root = tmp_path / "src"
+    root.mkdir()
+    link = root / "Broken.s"
+    os.symlink(root / "missing.s", link)
+    manifest = manifest_for_roots((root,))
+    assert manifest == ((str(link), "x", 0, 0, 0, 0, 0),)
+
+
+class _BadEntry:
+    name = "Bad.s"
+    path = "/project/Bad.s"
+
+    def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+        del follow_symlinks
+        return False
+
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+        del follow_symlinks
+        raise PermissionError("cannot stat entry")
+
+
+def test_file_stat_error_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "src"
+    root.mkdir()
+
+    def fake_scandir(path: object) -> list[_BadEntry]:
+        del path
+        return [_BadEntry()]
+
+    monkeypatch.setattr(freshness.os, "scandir", fake_scandir)
+    with pytest.raises(ProjectUnavailableError, match="cannot inspect project file"):
+        manifest_for_roots((root,))

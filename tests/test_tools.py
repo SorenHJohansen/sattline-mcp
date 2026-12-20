@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 
 from sattline_mcp.errors import InputError, ProjectUnavailableError
+from sattline_mcp.server import SattlineMcpServer
 from tests.support import invoke, make_app, make_single_project
 
 
-def _project(tmp_path: Path):
+def _project(tmp_path: Path) -> tuple[SattlineMcpServer, str]:
     config = make_single_project(tmp_path)
     app = make_app(config)
     return app, str((tmp_path / "plant" / "Main.s").resolve())

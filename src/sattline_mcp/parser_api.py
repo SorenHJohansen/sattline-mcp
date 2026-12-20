@@ -46,6 +46,7 @@ from sattline_parser.review import (
 )
 
 __all__ = [
+    "PARSE_FAILURES",
     "ContractOptionError",
     "ContractQueryError",
     "FactFamily",
@@ -58,7 +59,6 @@ __all__ = [
     "ModuleNode",
     "ModuleNodeKind",
     "ModuleTree",
-    "PARSE_FAILURES",
     "PatternSyntaxError",
     "ProjectIndex",
     "ProjectLoadError",

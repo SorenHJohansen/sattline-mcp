@@ -87,7 +87,7 @@ def _module_path_for_position(
         if item.module_path:
             return item.module_path
     tree = view.index.module_tree(unit_key)
-    if tree.root is not None and tree.root.path:
+    if tree.root.path:
         return tree.root.path
     return None
 
@@ -176,7 +176,7 @@ def _members(
     all_rows = [_member_row(view, child) for child in node.children]
     total = len(all_rows)
     rows = all_rows[:limit]
-    notes = []
+    notes: list[str] = []
     if total > limit:
         notes.append(f"Showing {limit} of {total} members; raise limit (maximum 25) or use contract for details.")
     if not total:
@@ -235,7 +235,7 @@ def _references(
             deduplicated.append(row)
     total = len(deduplicated)
     rows = deduplicated[:limit]
-    notes = []
+    notes: list[str] = []
     if total > limit:
         notes.append(f"Showing {limit} of {total} related rows; raise limit (maximum 25) or use a different location.")
     if not total:

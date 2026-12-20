@@ -4,8 +4,15 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.benchmarks/
 .coverage
+.coverage.*
+coverage.xml
+coverage-branch.json
+coverage.json
 htmlcov/
 build/
 dist/
 *.egg-info/
+benchmark.json
+.github/mermaid/node_modules/

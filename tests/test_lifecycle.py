@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 from sattline_mcp.errors import ProjectUnavailableError, StaleGenerationError
-from tests.support import invoke, make_app, make_single_project, make_two_projects, source_text
+from tests.support import (
+    invoke,
+    make_app,
+    make_single_project,
+    make_two_projects,
+    source_text,
+)
 
 
 def test_reuses_generation_and_reloads_after_edit_or_new_file(tmp_path: Path) -> None:

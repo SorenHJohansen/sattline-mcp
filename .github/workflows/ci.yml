@@ -1,19 +1,332 @@
 name: CI
 
 on:
-  push:
   pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  # Called by publish.yml, so a release cannot publish a commit that this
+  # workflow would fail. The called jobs run in the caller's run, at the
+  # caller's commit, and upload into the caller's artifact namespace.
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  lint:
+    name: Lint & Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-      - run: python -m pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: ruff format --check src tests
-      - run: pyright src
-      - run: pytest
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Install locked dev environment
+        run: uv sync --frozen --all-extras
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check src tests scripts
+
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check src tests scripts
+
+      - name: Pyright strict
+        run: uv run --no-sync pyright src tests scripts
+
+      - name: Changelog fragments
+        run: uv run --no-sync python scripts/build_changelog.py --check
+
+      - name: Documentation checks
+        run: uv run --no-sync python scripts/check_docs.py
+
+      # -c pyproject.toml is required: bandit does not auto-discover
+      # [tool.bandit] skips/exclude_dirs in this environment.
+      - name: Bandit
+        run: uv run --no-sync bandit -q -r src scripts -x tests -c pyproject.toml
+
+      - name: pre-commit
+        run: uv run --no-sync pre-commit run --all-files
+
+  tests:
+    name: Tests & Coverage (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Install locked dev environment
+        run: uv sync --frozen --all-extras
+
+      # The coverage gate runs on one leg only. Totals depend on interpreter
+      # bytecode, so gating every leg multiplies the most expensive job and can
+      # make the same source pass on one version and fail on another. The other
+      # leg still runs the complete suite.
+      - name: Run full suite with line + branch coverage gates (Python 3.13)
+        if: matrix.python-version == '3.13'
+        run: uv run --no-sync python scripts/check_branch_coverage.py
+
+      - name: Run full suite (Python ${{ matrix.python-version }})
+        if: matrix.python-version != '3.13'
+        run: uv run --no-sync python -m pytest
+
+      - name: Verify full-suite coverage file was produced
+        if: matrix.python-version == '3.13'
+        run: test -s coverage.xml
+
+  security:
+    name: Dependency Security Audit (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      # Audit the locked dependency set in each supported platform and Python
+      # version environment.
+      - name: Install locked dev environment
+        run: uv sync --frozen --all-extras
+
+      # Audits the exact locked dependency set for known vulnerabilities.
+      - name: pip-audit
+        run: uv run --no-sync pip-audit
+
+      - name: Audit pinned build backend requirements
+        shell: bash
+        run: |
+          uv run --no-sync python - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          requirements = project["build-system"]["requires"]
+          Path("build-requirements.txt").write_text("\n".join(requirements) + "\n", encoding="utf-8")
+          PY
+          uv run --no-sync pip-audit -r build-requirements.txt
+
+  security-gate:
+    # Keep the required check name stable when the audit matrix changes.
+    name: Dependency Security Audit
+    needs: security
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the full audit matrix to pass
+        env:
+          AUDIT_RESULT: ${{ needs.security.result }}
+        run: |
+          if [ "$AUDIT_RESULT" != success ]; then
+            echo "::error::Dependency audit matrix finished with result: $AUDIT_RESULT"
+            exit 1
+          fi
+
+  build-package:
+    name: Build & Install Package Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Install locked dev environment
+        run: uv sync --frozen --all-extras
+
+      - name: Set reproducible build timestamp
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Build wheel and sdist
+        run: uv run --no-sync python -m build
+
+      - name: Check distribution metadata
+        run: uv run --no-sync python -m twine check dist/*
+
+      - name: Check sdist promised contents
+        run: uv run --no-sync python scripts/check_sdist.py dist/*.tar.gz
+
+      - name: Write artifact checksums
+        shell: bash
+        run: sha256sum dist/*.whl dist/*.tar.gz > sha256sums.txt
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: pypi-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            sha256sums.txt
+
+  artifact-smoke:
+    name: Artifact Install Smoke (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: build-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.14"
+          - os: windows-latest
+            python-version: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Export locked runtime constraints
+        run: uv export --frozen --no-dev --no-hashes --no-emit-project -o constraints.txt
+
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .
+
+      - name: Verify artifact checksums
+        shell: bash
+        run: sha256sum -c sha256sums.txt
+
+      - name: Install wheel into clean venv and run smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv_dir="$(mktemp -d)"
+          python -m venv "$venv_dir"
+          if [ -x "$venv_dir/bin/python" ]; then
+            py="$venv_dir/bin/python"
+            pip="$venv_dir/bin/pip"
+          else
+            py="$venv_dir/Scripts/python.exe"
+            pip="$venv_dir/Scripts/pip.exe"
+          fi
+          "$pip" install --quiet -c constraints.txt dist/*.whl
+          "$py" scripts/smoke_installed.py
+
+      - name: Install sdist into clean venv and run smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv_dir="$(mktemp -d)"
+          python -m venv "$venv_dir"
+          if [ -x "$venv_dir/bin/python" ]; then
+            py="$venv_dir/bin/python"
+            pip="$venv_dir/bin/pip"
+          else
+            py="$venv_dir/Scripts/python.exe"
+            pip="$venv_dir/Scripts/pip.exe"
+          fi
+          "$pip" install --quiet -c constraints.txt dist/*.tar.gz
+          "$py" scripts/smoke_installed.py
+
+  sdist-test:
+    name: Test Extracted Sdist
+    needs: build-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .
+
+      - name: Verify artifact checksums
+        shell: bash
+        run: sha256sum -c sha256sums.txt
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.14"
+
+      - name: Extract sdist and run tests from it
+        shell: bash
+        run: |
+          set -euo pipefail
+          extract_dir="$(mktemp -d)"
+          tar -xzf dist/*.tar.gz -C "$extract_dir" --strip-components=1
+          cd "$extract_dir"
+          uv sync --frozen --all-extras
+          uv run --no-sync python -m pytest -q

@@ -10,7 +10,13 @@ from ..errors import InputError
 from ..parser_api import split_source_lines
 from ..render import clip_source_line, limit_argument, render
 from ..tool_registry import ToolSpec, object_schema
-from ._shared import PROJECT_SCHEMA, optional_int, project_argument, required_int, required_string
+from ._shared import (
+    PROJECT_SCHEMA,
+    optional_int,
+    project_argument,
+    required_int,
+    required_string,
+)
 
 DESCRIPTION = (
     "Read numbered source lines around a location returned by locate, search, related, contract, or review. "

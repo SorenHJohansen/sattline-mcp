@@ -4,13 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from importlib import import_module
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 from .config import ServerConfig
 from .sessions import SessionManager
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _EventHandler(Protocol):
+    def on_any_event(self, event: object) -> None: ...
+
+
+class _ObserverHandle(Protocol):
+    daemon: bool
+
+    def schedule(self, event_handler: _EventHandler, path: str, *, recursive: bool = False) -> object: ...
+    def start(self) -> None: ...
+    def stop(self) -> None: ...
+    def join(self, timeout: float | None = None) -> None: ...
 
 
 class ProjectWatcher:
@@ -20,7 +34,7 @@ class ProjectWatcher:
         self.config = config
         self.manager = manager
         self.loop = loop
-        self._observer: Any = None
+        self._observer: _ObserverHandle | None = None
         self._handles: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._closed = False
@@ -51,29 +65,31 @@ class ProjectWatcher:
 
     def start(self) -> bool:
         try:
-            from watchdog.observers import Observer  # pyright: ignore[reportMissingImports]
+            observers = import_module("watchdog.observers")
         except ImportError:
             _LOGGER.info("watchdog is not installed; using per-call manifest checks only")
             return False
 
-        from watchdog.events import FileSystemEventHandler  # pyright: ignore[reportMissingImports]
-
+        events = import_module("watchdog.events")
         loop = self.loop
         watcher = self
 
-        class _Handler(FileSystemEventHandler):
-            def on_any_event(self, event: Any) -> None:  # type: ignore[override]
-                path = getattr(event, "src_path", "")
-                if path and str(path).startswith(str(watcher.config.cache_dir)):
-                    return
-                try:
-                    loop.call_soon_threadsafe(watcher.notify)
-                except RuntimeError:
-                    return
+        def on_any_event(_handler: object, event: object) -> None:
+            path = getattr(event, "src_path", "")
+            if path and str(path).startswith(str(watcher.config.cache_dir)):
+                return
+            try:
+                loop.call_soon_threadsafe(watcher.notify)
+            except RuntimeError:
+                return
 
-        observer = Observer()
+        handler_base = cast("type[object]", events.FileSystemEventHandler)
+        handler = cast(
+            _EventHandler,
+            type("_Handler", (handler_base,), {"on_any_event": on_any_event})(),
+        )
+        observer = cast(_ObserverHandle, observers.Observer())
         observer.daemon = True
-        handler = _Handler()
         watched: set[Path] = set()
         for project in self.config.projects.values():
             for root in project.roots:
