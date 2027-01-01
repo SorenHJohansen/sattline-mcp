@@ -86,9 +86,9 @@ Rules:
 
 1. Never commit directly to `main`. Work on a feature branch and land through a
    pull request.
-2. Never commit, push, tag, merge, open a pull request, or delete a branch
-   without explicit permission for that specific action. Propose the command,
-   then wait.
+2. Commits, pushes of feature branches, pull request creation and merges, and
+   release tags may be made as needed without asking; only destructive data
+   deletion is approval-gated.
 3. Start from the owning module. Transport and tool registration belong in
    `server.py` and `tool_registry.py`; configuration belongs in `config.py`;
    freshness belongs in `freshness.py`; generations, locking, and eviction
